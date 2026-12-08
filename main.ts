@@ -1,6 +1,8 @@
 // Boost make.fun's newest posts on X — entry program (Node 22, standard library only).
 // It validates POSTS.json (1 to 4 post addresses, all from one X account, each an
-// x.com or twitter.com status link) and copies it to /output/POSTS.json, then exits 0.
+// x.com or twitter.com status link, all four distinct, no whitespace-padded entries)
+// and copies it to /output/POSTS.json after verifying the copy byte-for-byte,
+// then exits 0.
 // The entry itself is the posts: up to 4 quote posts of @makefunai's newest posts,
 // each carrying make.fun / @makefunai and the entrant's play code, plus a like on
 // each answered make.fun post. Nothing this program writes is scored.
@@ -28,28 +30,57 @@ if (posts.length < 1 || posts.length > 4) {
   process.exit(1);
 }
 const handles = new Set<string>();
-for (const post of posts) {
+const seenUrls = new Set<string>();
+const statusIds: string[] = [];
+posts.forEach((post, index) => {
   if (typeof post !== 'string') {
-    console.error('every post in POSTS.json must be a string URL');
+    console.error(`posts[${index}] must be a string URL, got ${typeof post}`);
     process.exit(1);
   }
+  if (post.trim() !== post) {
+    console.error(`posts[${index}] has leading or trailing whitespace: ${JSON.stringify(post)}`);
+    process.exit(1);
+  }
+  if (seenUrls.has(post)) {
+    console.error(`posts[${index}] is a duplicate of an earlier entry: ${post}`);
+    process.exit(1);
+  }
+  seenUrls.add(post);
   const m = POST_RE.exec(post);
   if (m === null) {
-    console.error(`not an X status URL: ${post}`);
+    console.error(`posts[${index}] is not an https://x.com/<handle>/status/<id> URL: ${post}`);
     process.exit(1);
   }
   handles.add(m[2].toLowerCase());
-}
+  statusIds.push(m[3]);
+});
 if (handles.size !== 1) {
-  console.error('all posts in POSTS.json must come from one X account');
+  console.error(
+    `all posts in POSTS.json must come from one X account, got ${handles.size}: ${[...handles].map((h) => '@' + h).join(', ')}`,
+  );
+  process.exit(1);
+}
+if (new Set(statusIds).size !== statusIds.length) {
+  console.error('two posts in POSTS.json point at the same status id');
   process.exit(1);
 }
 
 mkdirSync(OUTPUT_DIR, { recursive: true });
+const sourcePath = join(BOT_DIR, 'POSTS.json');
+const targetPath = join(OUTPUT_DIR, 'POSTS.json');
 try {
-  copyFileSync(join(BOT_DIR, 'POSTS.json'), join(OUTPUT_DIR, 'POSTS.json'));
+  copyFileSync(sourcePath, targetPath);
 } catch (err) {
   console.error(`POSTS.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
   process.exit(1);
 }
-console.log(`OK: ${posts.length} post(s) from @${[...handles][0]} copied to ${OUTPUT_DIR}/POSTS.json`);
+// Verify the copy landed byte-for-byte, so a silent partial write is caught here.
+if (readFileSync(targetPath, 'utf8') !== raw) {
+  console.error(`copied POSTS.json at ${targetPath} does not match the source`);
+  process.exit(1);
+}
+const handle = [...handles][0];
+statusIds.forEach((id, index) => {
+  console.log(`post ${index + 1}/${posts.length}: @${handle} status ${id} — valid`);
+});
+console.log(`OK: ${posts.length} post(s) from @${handle} copied to ${targetPath}`);
